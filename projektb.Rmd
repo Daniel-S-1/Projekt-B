@@ -1,0 +1,139 @@
+---
+title: "Projekt B"
+author: '1'
+date: "2025-10-06"
+output: html_document
+---
+
+```{r}
+library(lme4)
+railgun_data <- read.csv("B6_railgun.csv")
+View(railgun_data)
+```
+Vi har balanserad data, eftersom alla kombinationer av faktorerna förekommer lika många gånger (1 gång).
+
+Vi har korsad data eftersom varje nivå av en faktor förekommer med varje nivå av de andra faktorerna. Alltså operatör x, dag y, gun z förekommer för alla kombinationer x(1,6), y(1,4) och z(1,5).
+
+Vi har både fixed effects och random. Guns är fixed effects eftersom vi är intresserade av just dessa 5 railguns, medans operatör och dag nog bör ses som slumpmässigt valda ur en större grupp. Detta gör att vi behöver använda ANOVA för en blandad modell.
+
+
+Undersöker datatyper
+```{r}
+str(railgun_data)
+```
+Variablerna operator, day och gun är int och behöver därför göras om till faktor.
+```{r}
+railgun_data$operator <- factor(railgun_data$operator)
+railgun_data$day <- factor(railgun_data$day)
+railgun_data$gun <- factor(railgun_data$gun)
+```
+
+Skapar en enkel modell.
+```{r}
+enkel_modell <- lmer(y ~ gun + (1 | operator) + (1 | day), data = railgun_data)
+summary(enkel_modell)
+```
+
+Utför modelldiagnostik på enkla modellen.
+```{r}
+res <- residuals(enkel_modell)
+qqnorm(res)
+qqline(res)
+
+plot(fitted(enkel_modell), res)
+```
+Tydlig outlier i plottarna samt en viss heteroskedasticitet, minskande residualer.
+
+Undersöker outliern.
+```{r}
+railgun_data$residuals <- residuals(enkel_modell)
+railgun_data[which(residuals(enkel_modell) == max(residuals(enkel_modell))), ]
+```
+Outliern gäller observation 8, operator 2, day 1, gun 6 och har värdet 13.
+
+Skapar modell utan outliern.
+```{r}
+railgun_data_no_outlier <- railgun_data[-8, ]
+enkel_modell_no_outlier <- lmer(y ~ gun + (1 | operator) + (1 | day), data = railgun_data_no_outlier)
+summary(enkel_modell_no_outlier)
+```
+REML-värde på -116.8, jämfört med 382.9 för modellen med outliern. Stärker intrycket att modellen passar datan utan outlier bättre.
+
+Kollar diagnostiska plottar.
+```{r}
+res <- residuals(enkel_modell_no_outlier)
+qqnorm(res)
+qqline(res)
+
+plot(fitted(enkel_modell_no_outlier), res)
+```
+Bättre diagnostiska plottar utan outlier, alla punkter ligger någorlunda längs linjen i qq-plotten och res vs fitted visar två slumpmoln runt 0. 
+
+Jämför AIC med och utan outliern.
+```{r}
+AIC(enkel_modell, enkel_modell_no_outlier)
+```
+Mycket lägre AIC utan outlier, motiverar borttag av outliern.
+
+Värdet för outliern (13.00) känns också orimiligt eftersom inget annat av de övriga 119 observationer har ett värde utanför intervallet (-0.50, 0.50). Alltså inget annat värde var i närheten under samma dag för outliern samt att operatören för outliern aldrig kom i närheten av värdet igen, ens med samma railgun. Allt detta gör att jag väljer att fortsätta analysen med modellen utan outliern, vilket ändå bara ger oss en liten obalans i datan eftersom vi behåller 119 av 120 observationer som fortsatt är korsade.
+
+
+Plottar interaktionen gun:operator för att se om det finns skillnader i träffsäkerhet för operatörerna med de olika railguns.
+```{r}
+interaction.plot(railgun_data_no_outlier$gun, railgun_data_no_outlier$operator, railgun_data_no_outlier$y, 
+                 main = "Interaction: Gun × Operator",
+                 xlab = "Gun", ylab = "Mean Accuracy", trace.label = "Operator")
+```
+Vi ser att de flesta linjerna skär varandra några gånger, vilket tyder på skillnader inom individer för de olika railguns.Detta motiverar att interaktionen mellan operator och gun bör prövas i modell. 
+
+Skapar interaktionsmodellen.
+```{r}
+interaktion_modell <- lmer(y ~ gun + (1 | operator) + (1 | day) + (1 | operator:gun), data = railgun_data_no_outlier)
+summary(interaktion_modell)
+```
+
+Utför modelldiagnostik på interaktionsmodellen.
+```{r}
+res <- residuals(interaktion_modell)
+qqnorm(res)
+qqline(res)
+
+plot(fitted(interaktion_modell), res)
+```
+Ser ut att uppfylla modellantaganden.
+
+
+
+
+
+
+
+```{r}
+anova(enkel_modell_no_outlier, interaktion_modell)
+```
+Ingen statistisk signifikant skillnad, log-likelihood samma för bägge modeller, p-värde = 1. Lite högre AIC, modellen med interaktion tillför ingen förklaringskraft.
+
+
+
+
+
+
+----------------------------------------log-transformering av y----------------
+```{r}
+railgun_data$log_y <- log(railgun_data$y)
+hist(railgun_data$log_y)
+```
+
+```{r}
+enkel_modell_log <- lmer(log1p(y) ~ gun + (1 | operator) + (1 | day), data = railgun_data)
+```
+
+
+```{r}
+res <- residuals(enkel_modell_log)
+qqnorm(res)
+qqline(res)
+
+plot(fitted(enkel_modell_log), res)
+```
+
