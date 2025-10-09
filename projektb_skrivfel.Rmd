@@ -1,0 +1,167 @@
+---
+title: "ProjektB_skrivfel"
+author: '1'
+date: "2025-10-08"
+output: html_document
+---
+```{r}
+library(lme4)
+library(lmerTest)
+railgun_data <- read.csv("B6_railgun.csv")
+View(railgun_data)
+```
+Vi har balanserad data, eftersom alla kombinationer av faktorerna förekommer lika många gånger (1 gång).
+
+Vi har korsad data eftersom varje nivå av en faktor förekommer med varje nivå av de andra faktorerna. Alltså operatör x, dag y, gun z förekommer för alla kombinationer x(1,6), y(1,4) och z(1,5).
+
+Vi har både fixed effects och random. Guns är fixed effects eftersom vi är intresserade av just dessa 5 railguns, medans operatör och dag nog bör ses som slumpmässigt valda ur en större grupp. Detta gör att vi behöver skapa linjära blandade modeller med lmer().
+
+
+Undersöker datatyper
+```{r}
+str(railgun_data)
+```
+Variablerna operator, day och gun är int och behöver därför göras om till faktor.
+```{r}
+railgun_data$operator <- factor(railgun_data$operator)
+railgun_data$day <- factor(railgun_data$day)
+railgun_data$gun <- factor(railgun_data$gun)
+```
+
+Skapar en modell utifrån våra antaganden: $Y_{ijk} = \mu + \alpha_i + u_j + v_k + \epsilon_{ijk}$ där $\alpha_i$ är fixed effect för gun, $u_i \sim N(0, \sigma^2_{operator}), v_k \sim N(0, \sigma^2_{day}), \epsilon_{ijk} \sim N(0, \sigma^2)$.
+```{r}
+start_modell <- lmer(y ~ gun + (1 | operator) + (1 | day), data = railgun_data)
+```
+
+Utför modelldiagnostik på startmodellen.
+```{r}
+res <- residuals(start_modell)
+qqnorm(res)
+qqline(res)
+
+plot(fitted(start_modell), res)
+```
+Tydlig outlier i plottarna samt en viss heteroskedasticitet, minskande residualer.
+
+Undersöker outliern.
+```{r}
+railgun_data[which(residuals(start_modell) == max(residuals(start_modell))), ]
+```
+Outliern gäller observation 8, operator 2, day 1, gun 6 och har värdet 13.
+
+Värdet för outliern (13.00) känns orimiligt eftersom inget annat av de övriga 119 observationer har ett värde utanför intervallet (-0.50, 0.50). Alltså inget annat värde var i närheten under samma dag för outliern samt att operatören för outliern aldrig kom i närheten av värdet igen, ens med samma railgun. Misstänker att värdet är ett skrivfel som istället för 13 bör vara 0.13 eller 0.013.
+
+Kollar operatörens medelaccuracy för alla de andra testtillfällena samt för de som var med endast samma railgun, alltså utan outliern på bägge.
+```{r}
+railgun_data_no_outlier <- railgun_data[-8, ]
+medelaccuracy_op_2 <- mean(railgun_data_no_outlier$y[railgun_data_no_outlier$operator == 2])
+medelaccuracy_op_2_gun_6 <- mean(railgun_data_no_outlier$y[railgun_data_no_outlier$operator == 2 & railgun_data_no_outlier$gun == 6])
+medelaccuracy_op_2
+medelaccuracy_op_2_gun_6
+```
+Operatör 2 har alltså medelaccuracy 0.033 för alla tester, outliern inte medräknad, medelvärde 0.020 samt högsta värde 0.35 för railgun 6. Detta stärker vår misstanke om att värdet istället bör vara 0.013. Vi gör ett antagande om att värdet ska vara 0.013 eftersom vi inte har någon källa för observationsvärdena som vi kan rådfråga.
+
+Ändrar relative accuracy på observation 8 till 0.013
+```{r}
+railgun_data[8, 4] <- 0.013
+```
+
+Utför modelldiagnostik på modellen med rättat skrivfel.
+```{r}
+modell <- lmer(y ~ gun + (1 | operator) + (1 | day), data = railgun_data)
+res <- residuals(modell)
+qqnorm(res)
+qqline(res)
+
+plot(fitted(modell), res)
+```
+Plottarna ser ut att uppfylla modellantagandena.
+
+Plottar interaktionen gun:operator för att se om det finns skillnader i träffsäkerhet för operatörerna med de olika railguns.
+```{r}
+interaction.plot(railgun_data$gun, railgun_data$operator, railgun_data$y, 
+                 main = "Interaction: Gun × Operator",
+                 xlab = "Gun", ylab = "Mean Accuracy", trace.label = "Operator")
+```
+Vi ser att de flesta linjerna skär varandra flera gånger, vilket tyder på skillnader mellan individer för de olika railguns.Detta motiverar att interaktionen mellan operator och gun bör prövas i modell.
+
+Skapar interaktionsmodellen med operator:gun. Vi får formeln: $Y_{ijk} = \mu + \alpha_i + u_j + v_k + w_{jk} + \epsilon_{ijk}$ där $\alpha_i$ är fixed effect för gun, $u_j \sim N(0, \sigma^2_{operator}), v_k \sim N(0, \sigma^2_{day}), w_{jk} \sim N(0, \sigma^2_{operator:day}), \epsilon_{ijk} \sim N(0, \sigma^2)$.
+```{r}
+interaktion_modell_operator <- lmer(y ~ gun + (1 | operator) + (1 | day) + (1 | operator:gun), data = railgun_data)
+```
+Får meddelande om singularitet, troligtvis en kombination av för liten effekt och för lite data på varje nivå (4 st, en per dag) för att skatta alla variansparametrar (30 st, 6x5).
+Kollar singularitet på modellen
+```{r}
+isSingular(interaktion_modell_operator)
+```
+Singulär modell, interaktionen tillför inget av värde till modellen. Utesluts därför för djupare analys.
+
+Plottar interaktionen gun:day för att se om det finns skillnader i träffsäkerhet mellan dagarna med de olika railguns.
+```{r}
+interaction.plot(railgun_data$gun, railgun_data$day, railgun_data$y, 
+                 main = "Interaction: Gun × Day",
+                 xlab = "Gun", ylab = "Mean Accuracy", trace.label = "Day")
+```
+Vi ser tydlig skillnad mellan medelaccuracy för de olika dagarna samt att dag 1 och 3 har konsekvent bättre medelaccuracy över alla guns jämfört med dag 2 och 4. Detta motiverar att pröva modell som innehåller interaktion gun:day.
+
+Skapar interaktionsmodellen med day:gun.
+```{r}
+interaktion_modell_day <- lmer(y ~ gun + (1 | operator) + (1 | day) + (1 | day:gun), data = railgun_data)
+```
+Får meddelande om singularitet, troligtvis en kombination av för liten effekt och för lite data på varje nivå (6 st operatörer per dag) för att skatta alla variansparametrar (20 st, 4x5).
+Kollar singularitet
+```{r}
+isSingular(interaktion_modell_day)
+```
+Singulär modell, interaktionen tillför inget av värde till modellen. Utesluts därför för djupare analys.
+
+Plottar interaktionen operator:day för att se om det finns skillnader i träffsäkerhet mellan dagarna för de olika operatörerna.
+```{r}
+interaction.plot(railgun_data$operator, railgun_data$day, railgun_data$y, 
+                 main = "Interaction: Operator × Day",
+                 xlab = "Operator", ylab = "Mean Accuracy", trace.label = "Day")
+```
+Vi ser tydlig skillnad mellan medelaccuracy för de olika dagarna samt att dag 1 och 3 har konsekvent bättre medelaccuracy över alla guns jämfört med dag 2 och 4. Detta motiverar att pröva modell som innehåller interaktion operator:day.
+
+Skapar slutligen en modell med interaktionen mellan day och operator.
+```{r}
+interaktion_modell_day_operator <- lmer(y ~ gun + (1 | operator) + (1 | day) + (1 | day:operator), data = railgun_data)
+isSingular(interaktion_modell_day_operator)
+```
+Ej singulär.
+
+Utför modelldiagnostik på modellen.
+```{r}
+res <- residuals(interaktion_modell_day_operator)
+qqnorm(res)
+qqline(res)
+
+plot(fitted(interaktion_modell_day_operator), res)
+```
+Uppfyller modellantaganden på ett tillfredsställande sätt.
+
+Fortsätter analysen med mina 2 modeller, ena utan interaktioner och andra med interaktionen mellan day och operator.
+```{r}
+summary(modell)
+```
+```{r}
+summary(interaktion_modell_day_operator)
+```
+Jämför AIC mellan modellerna, går att göra eftersom vi har samma fasta effekter i bägge modellerna.
+```{r}
+AIC(interaktion_modell_day_operator, modell)
+```
+Interaktionsmodellen ger statistisk signifikans på gun 8 och även lägre p-värden på samtliga av de andra fasta effekterna.
+Mycket lägre AIC för interaktionsmodellen trots högre komplexitet. Modellen har alltså en klart bättre passform för datan. Interaktionen mellan dag och operatör förklarar en del av variationen som annars hamnar i residualen. Detta syns också i att residualvariansen minskar från 0.0155 till 0.0105 Vi fortsätter därför med interaktionsmodellen som vår huvudmodell.
+
+Forsätter nu analysen endast med huvudmodellen som innehåller interaktionen day:operator.
+
+Genomför anovatest för att se om någon railgun har bättre precision än någon annan.
+```{r}
+anova(interaktion_modell_day_operator)
+```
+P-värde 0.14 ger ingen statistisk signifikant skillnad på 5% nivån, vi kan alltså inte förkasta nollhypotesen att alla railguns har samma medelaccuracy enligt detta test. Sum sq = 0.075 visar den totala variansen som kan förklaras av de olika railguns.
+
+Summary för modellen visar att residualer ligger symmetriskt fördelat kring 0, vilket är bra för modellens antagande om normalfördelade residualer. Fixed effects visar att gun 8 har en statistisk signifikant genomsnittlig relative accuracy som är 0.065 högre än referensen gun 4. De andra railguns är ej statistiskt signifikanta. Vi har alltså att gun 8 är bättre än gun 4 på 5% nivån trots att anovatest ej var signifikant. Detta tyder på att varianserna mellan grupperna (railguns) inte är tillräckligt stor gentemot variansen inom grupperna.
+
+Random effects: Vi ser att variansen för day är över 5 gånger så stor som residual variansen, vilket tyder på att dagarna har en stark effekt på resultaten. Detta stämmer också överrens med interaktionsplotten för operator:day som visar att samtliga operatörer har klart högre medelaccuracy på dag 1 och 3 än 2 och 4. Man kan ju ana att ex. väderförhållandena var sämre dag 2 och 4 för railguns. Vi har även en viss variationsförklaring från samspelet day:operator vilket tyder på skillnader för operatörer mellan dagarna, även detta bör till viss del förklaras av det potentiellt sämre vädret dag 2 och 4 som ju gjorde att samtliga operatörer presterade sämre. Effekten från operator är betydligt mindre och ingen stor källa till variationen i relative accuracy, kan tolkas som att operatörerna besitter liknande utbildning och kompetens.
